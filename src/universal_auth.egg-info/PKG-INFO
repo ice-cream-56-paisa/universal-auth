@@ -1,0 +1,185 @@
+Metadata-Version: 2.4
+Name: universal-auth
+Version: 0.1.0
+Summary: A generic, hybrid authentication manager with auto-recovery
+Requires-Python: >=3.8
+Description-Content-Type: text/markdown
+Requires-Dist: requests
+Requires-Dist: browser-cookie3
+Requires-Dist: playwright
+Provides-Extra: google
+Requires-Dist: gpsoauth; extra == "google"
+
+# Universal Auth
+
+A highly extensible, hybrid authentication module to easily manage, generate, and auto-refresh cookies for web APIs. 
+
+Built to handle everything from stealing local browser cookies to driving headless Android Master Token OAuth flows, complete with automatic session recovery for both synchronous (`requests`) and asynchronous (`aiohttp`) clients.
+
+## Features
+- **Browser Extraction**: Extract cookies natively from your local Chrome, Firefox, Arc, etc.
+- **Playwright GUI**: Pop up a visible browser when cookies expire, wait for the user to log in, grab the tokens, and seamlessly resume the script.
+- **Google Master Token**: Headless authentication using Android `mastersstvb` tokens to generate valid Google sessions and drive OAuth redirects seamlessly.
+- **Auto-Recovery**: Wrap your HTTP clients. If a `401 Unauthorized` hits, it automatically pauses, reruns the last successful login method, updates the cookies, and retries the request seamlessly.
+- **Concurrency Safe**: All internal session state and cookie caching is saved using atomic file operations, meaning you can safely run multiple concurrent scripts or threads without corrupting your `credentials.json`.
+- **Async Support**: Full support for `aiohttp` via `AsyncAutoRefreshingClient`.
+- **Custom Providers**: Easily write and register custom authentication flows (e.g., complex 2FA bypasses) without modifying the core library.
+
+---
+
+## Installation
+
+```bash
+pip install -e .
+
+# If you want Google Master Token support:
+pip install -e .[google]
+```
+
+---
+
+## Usage
+
+### 1. Basic Synchronous Usage
+State automatically saves to `~/.config/my-app/credentials.json`.
+
+```python
+from universal_auth import AuthManager, AutoRefreshingClient
+from universal_auth.providers.browser_extract import BrowserExtractProvider
+
+# 1. Initialize Auth State 
+auth = AuthManager(app_name="my-app")
+
+# 2. Login if we don't have cookies
+if not auth.cookies:
+    provider = BrowserExtractProvider(domain="github.com")
+    auth.login(provider)
+
+# 3. Create the auto-recovering client
+client = AutoRefreshingClient(auth_manager=auth, base_url="https://api.github.com")
+
+# 4. Use it! If GitHub returns 401, it will automatically try to extract cookies again.
+data = client.get("/user")
+print(data)
+```
+
+### 1a. Using a Custom Credentials Path
+Override the default `~/.config/<app_name>/credentials.json` by passing an explicit path.
+
+```python
+from pathlib import Path
+from universal_auth import AuthManager
+
+auth = AuthManager(
+    app_name="my-app",
+    credentials_file=Path.home() / ".local/share/my-app/credentials.json"
+)
+```
+
+### 1b. Custom Unauthorized Detection
+Some APIs return a `302` redirect to `/login` or a `200 OK` with a JSON error instead of a standard `401` HTTP status. Pass a custom `is_unauthorized` callback to handle this:
+
+```python
+def scaler_is_unauthorized(response):
+    if response.status_code == 401:
+        return True
+    if response.status_code == 302 and "/login" in response.headers.get("Location", ""):
+        return True
+    if response.status_code == 200:
+        try:
+            return response.json().get("error") == "unauthenticated"
+        except Exception:
+            return False
+    return False
+
+client = AutoRefreshingClient(
+    auth_manager=auth,
+    base_url="https://scaler.com",
+    is_unauthorized=scaler_is_unauthorized,
+)
+```
+
+### 1c. Graceful Error Handling
+When you need to read the error response body (e.g. a `400 Bad Request` JSON payload) instead of letting the client throw an exception, pass `raise_for_status=False`:
+
+```python
+resp = client.get("/some-endpoint", raise_for_status=False)
+print(resp)  # Raw response text or JSON
+```
+
+### 2. Async Usage (aiohttp)
+Perfect for high-performance scraping or API interaction.
+
+```python
+import asyncio
+from universal_auth import AuthManager, AsyncAutoRefreshingClient
+
+async def main():
+    auth = AuthManager(app_name="my-app")
+    
+    async with AsyncAutoRefreshingClient(auth, "https://api.github.com") as client:
+        # If this returns 401, the client will securely pause the event loop,
+        # refresh the session via the AuthManager, and retry the request!
+        data = await client.get("/user")
+        print(data)
+
+asyncio.run(main())
+```
+
+### 3. Google Master Token (Headless OAuth)
+Use an Android Master Token to silently authenticate and traverse a "Sign in with Google" redirect loop. 
+
+If you already have a cached session for the email, you don't even need to provide the master token again!
+
+```python
+from universal_auth.providers.google_master_token import GoogleMasterTokenProvider
+
+# Example 1: First time login (requires master_token)
+provider = GoogleMasterTokenProvider(
+    email="you@gmail.com",
+    master_token="aas_et/xxx...",
+    # Optional: Automatically follow redirects to a target site after getting Google cookies
+    oauth_url="https://example.com/api/auth/google/login" 
+)
+auth.login(provider)
+
+# Example 2: Re-using an existing Google session later
+# (If the session is expired, this will raise an error asking for the master token)
+existing_provider = GoogleMasterTokenProvider(
+    email="you@gmail.com",
+    oauth_url="https://example.com/api/auth/google/login"
+)
+auth.login(existing_provider)
+```
+
+### 4. Writing Custom Providers
+Need to handle a complex login flow (like intercepting 2FA or clicking specific buttons)? Write a custom provider and register it!
+
+```python
+from universal_auth import AuthManager, ProviderRegistry
+from universal_auth.providers.base import BaseProvider
+
+class MyCustomProvider(BaseProvider):
+    PROVIDER_NAME = "my_custom_flow"
+    
+    def __init__(self, target_url: str):
+        self.target_url = target_url
+        
+    def get_cookies(self):
+        # Do your complex Selenium/Requests login logic here...
+        return {"custom_session": "12345"}
+
+    def to_dict(self):
+        return {"name": self.name, "target_url": self.target_url}
+        
+    @classmethod
+    def from_dict(cls, data):
+        return cls(target_url=data["target_url"])
+
+# Register your provider
+ProviderRegistry.register(MyCustomProvider)
+
+# Now AuthManager knows exactly how to auto-recover it!
+auth = AuthManager("my-app")
+auth.login(MyCustomProvider(target_url="https://custom.com/login"))
+```

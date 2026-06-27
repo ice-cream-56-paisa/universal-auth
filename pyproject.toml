@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "universal-auth"
+version = "0.1.0"
+description = "A generic, hybrid authentication manager with auto-recovery"
+readme = "README.md"
+requires-python = ">=3.8"
+dependencies = [
+    "requests",
+    "browser-cookie3",
+    "playwright"
+]
+
+[project.optional-dependencies]
+google = ["gpsoauth"]
+
+[tool.setuptools]
+package-dir = {"" = "src"}

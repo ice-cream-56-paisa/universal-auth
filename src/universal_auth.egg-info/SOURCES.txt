@@ -1,0 +1,14 @@
+README.md
+pyproject.toml
+src/universal_auth/__init__.py
+src/universal_auth/client.py
+src/universal_auth/core.py
+src/universal_auth.egg-info/PKG-INFO
+src/universal_auth.egg-info/SOURCES.txt
+src/universal_auth.egg-info/dependency_links.txt
+src/universal_auth.egg-info/requires.txt
+src/universal_auth.egg-info/top_level.txt
+src/universal_auth/providers/base.py
+src/universal_auth/providers/browser_extract.py
+src/universal_auth/providers/google_master_token.py
+src/universal_auth/providers/playwright_gui.py

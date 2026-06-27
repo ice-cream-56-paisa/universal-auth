@@ -1,0 +1,6 @@
+requests
+browser-cookie3
+playwright
+
+[google]
+gpsoauth
